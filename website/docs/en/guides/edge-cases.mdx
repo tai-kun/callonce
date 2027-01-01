@@ -1,0 +1,42 @@
+---
+title: Edge cases and design
+description: Waiter reference-counted cancellation, generation tracking, reentrancy detection, panic safety, and custom CacheMap behavior.
+---
+
+## Waiter reference-counted cancellation [#refcount-cancel]
+
+When multiple goroutines wait on the same key, canceling one caller's `ctx` only removes that caller with `ctx.Err()`. The shared execution continues while at least one waiter remains.
+
+Only when the waiter count drops to `0` is the shared `fnCtx` canceled and the flight detached, allowing subsequent `Do` calls to immediately start a new generation.
+
+## Generation tracking [#generation]
+
+If a stale execution finishes (succeeds, errors, or panics) after `Forget(key)` or after all waiters were canceled, it does not match the current `flights[key]` entry and will neither write to the cache nor delete a newer generation.
+
+## Reentrancy detection [#reentrancy]
+
+The `ctx` passed to `fn` carries the active `(group, key)` chain. Re-entering `Do` on the same `Group` and key using that `ctx` (or a derived context) immediately returns `ErrReentrantCall` instead of deadlocking.
+
+Nested calls for a different key or a different `Group` are allowed.
+
+## Panic safety [#panic-safety]
+
+Panics inside `fn` are recovered in the execution goroutine and returned to all waiters as a `*PanicError` containing the recovered value and stack trace. No waiter blocks indefinitely.
+
+```go
+var pe *callonce.PanicError
+if errors.Is(err, callonce.ErrPanicked) && errors.As(err, &pe) {
+	fmt.Println("panic:", pe.Value)
+	fmt.Println(string(pe.Stack))
+}
+```
+
+Errors and panics are never cached, so subsequent `Do` calls can retry.
+
+## Custom CacheMap [#custom-cache]
+
+Pass a custom `CacheMap[K, V]` via `WithCache` to customize caching policy (e.g., TTL or LRU). `Group` guards all `CacheMap` calls with its internal mutex, so implementations do not need their own locking.
+
+```go
+g := callonce.New(callonce.WithCache(myCache))
+```

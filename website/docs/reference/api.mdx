@@ -1,0 +1,81 @@
+---
+title: API リファレンス
+description: callonce パッケージの公開型・エラー・関数・メソッド一覧。
+---
+
+## 型 [#types]
+
+### `CacheMap[K comparable, V any]` [#cachemap]
+
+確定値を保持するキャッシュのインターフェースです。`Group` が内部ミューテックスで並行アクセスを保護します。
+
+```go
+type CacheMap[K comparable, V any] interface {
+	Get(key K) (V, bool)
+	Set(key K, value V)
+	Delete(key K)
+}
+```
+
+### `Group[K comparable, V any]` [#group]
+
+キー単位の並行実行重複排除と成功結果のキャッシュを管理します。ゼロ値で利用できます。
+
+### `Option[K comparable, V any]` [#option]
+
+`New` に渡す設定オプションの関数型です。
+
+## 関数 [#functions]
+
+### `New[K comparable, V any](opts ...Option[K, V]) *Group[K, V]` [#new]
+
+オプションを適用した新しい `Group` を返します。
+
+### `WithCache[K comparable, V any](cache CacheMap[K, V]) Option[K, V]` [#withcache]
+
+キャッシュ実装を差し替えるオプションを返します。`nil` は無視されます。
+
+## メソッド [#methods]
+
+### `(*Group[K, V]) Do(ctx context.Context, key K, fn func(ctx context.Context) (V, error)) (V, error)` [#do]
+
+- `ctx` が `nil` の場合は `context.Background()` として扱います。
+- 既に `ctx.Err() != nil` の場合はキャッシュ有無に関わらず即 `ctx.Err()` を返します。
+- 同一 `Group`・同一キーの再入呼び出しは即 `ErrReentrantCall` を返します。
+- キャッシュヒット時は即 `(val, nil)` を返します。
+- 実行中の場合は既存実行へ合流し、`fn` 完了または `ctx.Done()` を待ちます。
+- 成功結果のみキャッシュします。エラー・panic はキャッシュしません。
+
+### `(*Group[K, V]) Forget(key K)` [#forget]
+
+指定キーのキャッシュを削除し、進行中の実行があれば現行世代から切り離します。既存の待機者は引き続きその結果を受け取れますが、次回呼び出しは新規実行となり、旧世代完了時のキャッシュ書き込みは行われません。
+
+### `(*Group[K, V]) Has(key K) bool` [#has]
+
+指定キーの確定値がキャッシュに存在するかを返します。
+
+### `(*Group[K, V]) Delete(key K)` [#delete]
+
+進行中の実行は切り離さず、指定キーの確定キャッシュのみを削除します。
+
+## エラー [#errors]
+
+### `ErrReentrantCall` [#err-reentrant-call]
+
+同一 `Group`・同一キーの再帰呼び出しを検知したときに返る sentinel error です。
+
+### `ErrPanicked` [#err-panicked]
+
+`fn` 内で panic が発生したときに `PanicError.Unwrap()` が返す sentinel error です。
+
+### `PanicError` [#panic-error]
+
+```go
+type PanicError struct {
+	Value any
+	Stack []byte
+}
+```
+
+- `Error() string`: `"callonce: function panicked: <Value>"` 形式の文字列を返します。
+- `Unwrap() error`: `ErrPanicked` を返します。
