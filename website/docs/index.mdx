@@ -1,0 +1,57 @@
+---
+title: callonce
+description: 並行実行の重複排除と結果キャッシュを、待機者参照カウント型キャンセル・世代管理・再入検知・panic 安全性とともに提供する Go パッケージ。
+---
+
+`callonce` は、同一キーに対する並行実行を重複排除しつつ成功結果をキャッシュする、外部ランタイム依存ゼロの Go パッケージです。`Group` はゼロ値からそのまま利用できます。
+
+## インストール [#install]
+
+```bash
+go get github.com/tai-kun/callonce
+```
+
+## singleflight との違い [#vs-singleflight]
+
+| 機能 | `golang.org/x/sync/singleflight` | `callonce` |
+| --- | --- | --- |
+| 成功結果のキャッシュ | なし | あり（`CacheMap[K, V]` で差し替え可能） |
+| 待機者の `context.Context` キャンセル | 待機側のみ離脱が基本 | 参照カウント型。全員離脱時にのみ共有 `fnCtx` をキャンセルし切り離し |
+| 世代管理（stale 上書き防止） | なし | `Forget` / 全員離脱後の旧世代完了を破棄 |
+| 再入検知 | なし（デッドロックの恐れ） | `ctx` 経由で同一 `Group`・同一キーを検知し `ErrReentrantCall` を返却 |
+| panic の扱い | 待機者へ re-panic | `*PanicError`（`ErrPanicked` ラップ）として返却し全待機者を解放 |
+| 型安全性 | `any` | ジェネリクス `Group[K comparable, V any]` |
+
+## クイックスタート [#quickstart]
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/tai-kun/callonce"
+)
+
+func main() {
+	var g callonce.Group[string, string]
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	val, err := g.Do(ctx, "config", func(ctx context.Context) (string, error) {
+		return "loaded-value", nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(val)
+}
+```
+
+## 次のステップ [#next]
+
+- [エッジケースと設計原則](/guides/edge-cases)
+- [API リファレンス](/reference/api)

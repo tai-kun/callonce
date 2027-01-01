@@ -1,0 +1,57 @@
+---
+title: callonce
+description: Single-flight execution deduplication and result caching for Go with waiter reference-counted cancellation, generation tracking, reentrancy detection, and panic safety.
+---
+
+`callonce` is a zero-dependency Go package that deduplicates concurrent calls by key and caches successful results. The zero value of `Group` is ready for use.
+
+## Install [#install]
+
+```bash
+go get github.com/tai-kun/callonce
+```
+
+## Differences from singleflight [#vs-singleflight]
+
+| Feature | `golang.org/x/sync/singleflight` | `callonce` |
+| --- | --- | --- |
+| Result caching | None | Built-in (`CacheMap[K, V]`, replaceable) |
+| Waiter `context.Context` cancellation | Caller-side only by default | Ref-counted; cancels shared `fnCtx` and detaches only when the last waiter leaves |
+| Generation tracking | None | Prevents stale completions after `Forget` or full cancellation from overwriting newer results |
+| Reentrancy detection | None (risk of deadlock) | Detects same `Group` + same key via `ctx` and returns `ErrReentrantCall` |
+| Panic handling | Re-panics to waiters | Recovers into `*PanicError` (wrapping `ErrPanicked`) so no waiter hangs |
+| Type safety | `any` | Generics `Group[K comparable, V any]` |
+
+## Quickstart [#quickstart]
+
+```go
+package main
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/tai-kun/callonce"
+)
+
+func main() {
+	var g callonce.Group[string, string]
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	val, err := g.Do(ctx, "config", func(ctx context.Context) (string, error) {
+		return "loaded-value", nil
+	})
+	if err != nil {
+		panic(err)
+	}
+	fmt.Println(val)
+}
+```
+
+## Next steps [#next]
+
+- [Edge cases and design](/guides/edge-cases)
+- [API Reference](/reference/api)

@@ -1,0 +1,81 @@
+---
+title: API Reference
+description: Exported types, errors, functions, and methods in package callonce.
+---
+
+## Types [#types]
+
+### `CacheMap[K comparable, V any]` [#cachemap]
+
+Interface for storing finalized values. `Group` protects all calls with its internal mutex.
+
+```go
+type CacheMap[K comparable, V any] interface {
+	Get(key K) (V, bool)
+	Set(key K, value V)
+	Delete(key K)
+}
+```
+
+### `Group[K comparable, V any]` [#group]
+
+Deduplicates concurrent calls by key and caches successful results. Its zero value is ready for use.
+
+### `Option[K comparable, V any]` [#option]
+
+Configuration option passed to `New`.
+
+## Functions [#functions]
+
+### `New[K comparable, V any](opts ...Option[K, V]) *Group[K, V]` [#new]
+
+Creates a new `Group` with the provided options applied.
+
+### `WithCache[K comparable, V any](cache CacheMap[K, V]) Option[K, V]` [#withcache]
+
+Configures a `Group` to use the supplied `CacheMap`. A `nil` cache is ignored.
+
+## Methods [#methods]
+
+### `(*Group[K, V]) Do(ctx context.Context, key K, fn func(ctx context.Context) (V, error)) (V, error)` [#do]
+
+- A `nil` `ctx` is treated as `context.Background()`.
+- If `ctx.Err() != nil`, returns `ctx.Err()` immediately regardless of cache state.
+- Reentrant calls on the same `Group` and key return `ErrReentrantCall`.
+- Returns `(val, nil)` immediately on cache hit.
+- Joins any in-flight execution and waits for completion or `ctx.Done()`.
+- Caches only successful results; errors and panics are not cached.
+
+### `(*Group[K, V]) Forget(key K)` [#forget]
+
+Deletes any cached value for `key` and detaches any in-flight execution from the current generation. Existing waiters still receive the detached result, which is not written to the cache.
+
+### `(*Group[K, V]) Has(key K) bool` [#has]
+
+Reports whether a finalized value is cached for `key`.
+
+### `(*Group[K, V]) Delete(key K)` [#delete]
+
+Deletes any cached value for `key` without detaching an in-flight execution.
+
+## Errors [#errors]
+
+### `ErrReentrantCall` [#err-reentrant-call]
+
+Sentinel error returned when a reentrant call on the same `Group` and key is detected.
+
+### `ErrPanicked` [#err-panicked]
+
+Sentinel error returned by `PanicError.Unwrap()`.
+
+### `PanicError` [#panic-error]
+
+```go
+type PanicError struct {
+	Value any
+	Stack []byte
+}
+```
+
+- `Error() string`: Returns `"callonce: function panicked: <Value>"`.
+- `Unwrap() error`: Returns `ErrPanicked`.

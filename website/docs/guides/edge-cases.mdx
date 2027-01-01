@@ -1,0 +1,42 @@
+---
+title: エッジケースと設計原則
+description: 待機者参照カウント型キャンセル、世代管理、再入検知、panic 安全性、カスタム CacheMap の挙動。
+---
+
+## 待機者参照カウント型キャンセル [#refcount-cancel]
+
+同一キーに対して複数の goroutine が `Do` で待機しているとき、1 人の `ctx` がキャンセルされてもその待機者だけが `ctx.Err()` で離脱し、他の待機者が残っている限り実行中の `fn` は継続します。
+
+最後の待機者が離脱して待機者数が `0` になった瞬間にのみ、共有の `fnCtx` がキャンセルされ、進行中エントリが切り離されます。これにより、直後の新しい `Do` 呼び出しは旧実行の完了を待たずに新世代を開始できます。
+
+## 世代管理による stale 上書き防止 [#generation]
+
+`Forget(key)` や全待機者離脱の後に旧世代の `fn` が遅れて完了（成功・エラー・panic）しても、現行世代の `flights[key]` と一致しないため、キャッシュへの書き込みや新世代エントリの削除は行われません。
+
+## 再入検知 [#reentrancy]
+
+`fn` に渡される `ctx` はアクティブな `(group, key)` の情報を保持します。その `ctx` をそのまま、あるいは派生させて同一 `Group`・同一キーで `Do` を再帰呼び出しすると、デッドロックする代わりに即座に `ErrReentrantCall` を返します。
+
+別キーや別 `Group` への入れ子呼び出しは許可されます。
+
+## panic 安全性 [#panic-safety]
+
+`fn` 内で panic が発生した場合、実行 goroutine 内で `recover()` され、値とスタックトレースを保持した `*PanicError` として完了します。すべての待機者はブロックされることなく `(zero, *PanicError)` を受け取ります。
+
+```go
+var pe *callonce.PanicError
+if errors.Is(err, callonce.ErrPanicked) && errors.As(err, &pe) {
+	fmt.Println("panic:", pe.Value)
+	fmt.Println(string(pe.Stack))
+}
+```
+
+エラーおよび panic はキャッシュされないため、次回の `Do` 呼び出しで再実行できます。
+
+## カスタム CacheMap [#custom-cache]
+
+`WithCache` に任意の `CacheMap[K, V]` 実装を渡すことで、キャッシュ戦略（TTL や LRU など）を差し替えられます。`Group` が内部の `sync.Mutex` で全アクセスを保護するため、`CacheMap` 実装側でロックを持つ必要はありません。
+
+```go
+g := callonce.New(callonce.WithCache(myCache))
+```
